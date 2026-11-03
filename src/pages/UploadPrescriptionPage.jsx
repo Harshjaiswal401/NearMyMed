@@ -20,6 +20,9 @@ export default function UploadPrescriptionPage() {
   const [isVerified, setIsVerified] = useState(false);
   // State variables
   const [file, setFile] = useState(null);
+  // AI Prescription Scanner Results
+const [medicines, setMedicines] = useState([]);
+const [scanError, setScanError] = useState("");
   const [isDragActive, setIsDragActive] = useState(false);
   const [showCameraMock, setShowCameraMock] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
@@ -39,12 +42,109 @@ export default function UploadPrescriptionPage() {
   const fileInputRef = useRef(null);
 
   // File Handlers
-  const handleFileChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
-      setUploadStatus("idle");
+ const handleFileChange = (e) => {
+  if (e.target.files && e.target.files[0]) {
+    const selectedFile = e.target.files[0];
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "application/pdf",
+    ];
+
+    if (!allowedTypes.includes(selectedFile.type)) {
+      setScanError("Please upload a JPG, PNG, or PDF file.");
+      return;
     }
-  };
+
+    if (selectedFile.size > 3 * 1024 * 1024) {
+      setScanError("File size must not exceed 3 MB.");
+      return;
+    }
+
+    setFile(selectedFile);
+    setMedicines([]);
+    setScanError("");
+    setUploadStatus("idle");
+
+    // AI scanning will start only after Submit.
+  }
+};
+
+  
+const scanPrescription = async (selectedFile) => {
+  try {
+    setUploadStatus("parsing");
+    setScanError("");
+    setMedicines([]);
+
+    // Convert prescription into Base64
+    const image = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () =>
+        reject(new Error("Could not read prescription file."));
+
+      reader.readAsDataURL(selectedFile);
+    });
+
+    // Send prescription to Gemini through Vercel API
+    const result = await fetch("/api/prescription", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        image,
+        mimeType: selectedFile.type,
+      }),
+    });
+
+    const responseText = await result.text();
+
+console.log("Scanner API status:", result.status);
+console.log("Scanner API response:", responseText);
+
+let data;
+
+try {
+  data = JSON.parse(responseText);
+} catch {
+  throw new Error(
+    `Scanner API returned an empty or invalid response. Status: ${result.status}`
+  );
+}
+
+    if (!result.ok) {
+      throw new Error(
+        data.error || "Failed to scan prescription."
+      );
+    }
+
+    if (!Array.isArray(data.medicines)) {
+      throw new Error("Invalid response from AI scanner.");
+    }
+
+    // Store extracted medicine details
+    setMedicines(data.medicines);
+    setUploadStatus("idle");
+
+    if (data.medicines.length > 0) {
+      showToast("Prescription scanned successfully!");
+    } else {
+      showToast("No readable medicines found.");
+    }
+
+  } catch (error) {
+    console.error("Prescription scanning error:", error);
+
+    setScanError(error.message || "Could not scan prescription.");
+    setUploadStatus("idle");
+
+    showToast("Prescription scanning failed.");
+  }
+};
 
   const handleDrag = (e) => {
     e.preventDefault();
@@ -56,16 +156,43 @@ export default function UploadPrescriptionPage() {
     }
   };
 
-  const handleDrop = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragActive(false);
-    
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      setFile(e.dataTransfer.files[0]);
-      setUploadStatus("idle");
-    }
-  };
+  
+
+const handleDrop = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  setIsDragActive(false);
+
+  const selectedFile = e.dataTransfer.files?.[0];
+
+  if (!selectedFile) return;
+
+  const allowedTypes = [
+    "image/jpeg",
+    "image/png",
+    "application/pdf",
+  ];
+
+  if (!allowedTypes.includes(selectedFile.type)) {
+    setScanError("Please upload a JPG, PNG, or PDF file.");
+    return;
+  }
+
+  if (selectedFile.size > 3 * 1024 * 1024) {
+    setScanError("File size must not exceed 3 MB.");
+    return;
+  }
+
+  setFile(selectedFile);
+  setMedicines([]);
+  setScanError("");
+  setUploadStatus("idle");
+
+  // Do not scan here.
+  // AI scanning will start after patient verification and Submit.
+};
+
+
 
   // Mock Camera Action
   const triggerCamera = () => {
@@ -98,49 +225,30 @@ export default function UploadPrescriptionPage() {
   };
 
   // Submit Handler
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!file) {
-      showToast("Please upload or take a photo of your prescription first.");
-      return;
-    }
+ 
+const handleSubmit = async (e) => {
+  e.preventDefault();
 
-    if (!patientName || !patientAge || !phone || !address || !pincode) {
-      showToast("Please fill in all the required patient and delivery details.");
-      return;
-    }
+  if (!file) {
+    showToast("Please upload your prescription first.");
+    return;
+  }
 
-    // Step 1: Uploading
-    setUploadStatus("uploading");
-    
-    // Step 2: Parsing
-    setTimeout(() => {
-      setUploadStatus("parsing");
-    }, 1500);
+  if (!patientName || !patientAge || !phone || !address || !pincode) {
+    showToast("Please fill in all required patient and delivery details.");
+    return;
+  }
 
-    // Step 3: Success
-    setTimeout(() => {
-      setUploadStatus("success");
-      showToast("Prescription uploaded & verified! Our pharmacist will contact you shortly.");
-    }, 3500);
-  };
+  if (!isVerified) {
+    showToast("Please verify your prescription declaration first.");
+    return;
+  }
 
-  const removeSelectedFile = () => {
-    setFile(null);
-    setUploadStatus("idle");
-  };
-
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 py-10 px-4 sm:px-6 relative">
-      
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 border border-slate-700/50 animate-bounce max-w-sm">
-          <CheckCircle className="text-emerald-400 shrink-0" size={18} />
-          <span className="text-xs font-semibold">{toastMessage}</span>
-        </div>
-      )}
-
+  // Start actual AI prescription scanning
+  await scanPrescription(file);
+};
+return (
+  <>
       {/* Camera Mock Modal */}
       {showCameraMock && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -276,7 +384,7 @@ export default function UploadPrescriptionPage() {
                         Drag and drop your prescription here
                       </p>
                       <p className="text-xs text-slate-400">
-                        Supports JPEG, PNG or PDF (Max 10MB)
+                        Supports JPEG, PNG or PDF (Max 03 MB)
                       </p>
                     </div>
                     <div className="pt-2">
@@ -309,6 +417,67 @@ export default function UploadPrescriptionPage() {
               )}
 
             </div>
+            
+{/* AI Prescription Scan Results */}
+{scanError && (
+  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-sm text-rose-700">
+    <AlertTriangle size={18} className="inline mr-2" />
+    {scanError}
+  </div>
+)}
+
+{medicines.length > 0 && (
+  <div className="bg-white rounded-3xl border border-emerald-200 shadow-sm p-6 sm:p-8 space-y-5">
+
+    <div className="flex items-center gap-2">
+      <Sparkles className="text-emerald-600" size={22} />
+      <h2 className="font-bold text-slate-800 text-lg">
+        AI Extracted Medicines
+      </h2>
+    </div>
+
+    <p className="text-xs text-slate-500">
+      Please review the extracted information carefully.
+      AI readings must be verified by a qualified pharmacist.
+    </p>
+
+    {medicines.map((medicine, index) => (
+      <div
+        key={index}
+        className="border border-slate-200 rounded-2xl p-4 space-y-3"
+      >
+        <h3 className="font-bold text-emerald-700">
+          {index + 1}. {medicine.name || "Unclear"}
+        </h3>
+
+        <div className="grid sm:grid-cols-2 gap-3 text-sm">
+          <p>
+            <strong>Strength:</strong> {medicine.strength || "Unclear"}
+          </p>
+
+          <p>
+            <strong>Dosage:</strong> {medicine.dosage || "Unclear"}
+          </p>
+
+          <p>
+            <strong>Frequency:</strong> {medicine.frequency || "Unclear"}
+          </p>
+
+          <p>
+            <strong>Duration:</strong> {medicine.duration || "Unclear"}
+          </p>
+        </div>
+
+        <p className="text-xs text-slate-500">
+          Reading confidence: {medicine.confidence ?? "Unavailable"}
+          {medicine.confidence != null ? "%" : ""}
+        </p>
+      </div>
+    ))}
+
+  </div>
+)}
+
 
             {/* Patient Details & Delivery Form */}
             <form onSubmit={handleSubmit} className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
@@ -602,6 +771,7 @@ export default function UploadPrescriptionPage() {
 
       </div>
 
-    </div>
+      
+    </>
   );
 }
